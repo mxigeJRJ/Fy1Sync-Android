@@ -22,10 +22,61 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  build-node:
+    name: Build Android arm64 Node.js v22.15.0
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+
+    steps:
+      - name: Cache compiled Node.js v22.15.0 Android arm64 runtime
+        id: node-android-cache
+        uses: actions/cache@v4
+        with:
+          path: .runtime-cache/android-node-arm64
+          key: android-node-v22.15.0-ndk26.3-api26
+
+      - name: Setup Android NDK r26d
+        if: steps.node-android-cache.outputs.cache-hit != 'true'
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'ndk;26.3.11579264'
+
+      - name: Cross-compile Node.js v22.15.0 for Android arm64
+        if: steps.node-android-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          NDK_HOME="$ANDROID_HOME/ndk/26.3.11579264"
+          rm -rf /tmp/node-src
+          git clone --depth 1 --branch v22.15.0 https://github.com/nodejs/node.git /tmp/node-src
+          cd /tmp/node-src
+          export CC_host="gcc"
+          export CXX_host="g++"
+          export LINK_host="g++"
+          export AR_host="ar"
+          ./android-configure "$NDK_HOME" 26 arm64
+          make -j"$(nproc)" node CC_host=gcc CXX_host=g++ LINK_host=g++ AR_host=ar
+          ls -lh out/Release/node
+          readelf -d out/Release/node || true
+          mkdir -p "${{ github.workspace }}/.runtime-cache/android-node-arm64"
+          cp out/Release/node "${{ github.workspace }}/.runtime-cache/android-node-arm64/libnode_bin.so"
+          LIBCPP="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so"
+          if [ -f "$LIBCPP" ]; then
+            cp "$LIBCPP" "${{ github.workspace }}/.runtime-cache/android-node-arm64/libc++_shared.so"
+          fi
+
+      - name: Upload Node runtime artifact for APK job
+        uses: actions/upload-artifact@v4
+        with:
+          name: node-android-arm64-v22.15.0
+          path: .runtime-cache/android-node-arm64
+          retention-days: 7
+          if-no-files-found: error
+
   build-apk:
     name: Build Android arm64-v8a APK
+    needs: build-node
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 45
 
     steps:
       - name: Checkout repository
@@ -54,10 +105,10 @@ jobs:
       - name: Build frontend, WASM & mobile backend, and sync Android assets
         run: npm run android:sync
 
-      - name: Setup Android SDK & NDK r26d
+      - name: Setup Android SDK (API 35)
         uses: android-actions/setup-android@v3
         with:
-          packages: 'platforms;android-35 build-tools;35.0.0 ndk;26.3.11579264'
+          packages: 'platforms;android-35 build-tools;35.0.0'
 
       - name: Download Android arm64 static FFmpeg
         run: |
@@ -67,34 +118,11 @@ jobs:
           mv /tmp/ffmpeg-extract/ffmpeg android/app/src/main/jniLibs/arm64-v8a/libffmpeg.so
           chmod +x android/app/src/main/jniLibs/arm64-v8a/libffmpeg.so
 
-      - name: Cache compiled Node.js v22.15.0 Android arm64 runtime
-        id: node-android-cache
-        uses: actions/cache@v4
+      - name: Download compiled Node.js v22.15.0 Android arm64 runtime
+        uses: actions/download-artifact@v4
         with:
+          name: node-android-arm64-v22.15.0
           path: .runtime-cache/android-node-arm64
-          key: android-node-v22.15.0-ndk26.3-api26
-
-      - name: Cross-compile Node.js v22.15.0 for Android arm64
-        if: steps.node-android-cache.outputs.cache-hit != 'true'
-        run: |
-          set -euo pipefail
-          NDK_HOME="$ANDROID_HOME/ndk/26.3.11579264"
-          rm -rf /tmp/node-src
-          git clone --depth 1 --branch v22.15.0 https://github.com/nodejs/node.git /tmp/node-src
-          cd /tmp/node-src
-          export CC_host="gcc"
-          export CXX_host="g++"
-          export LINK_host="g++"
-          export AR_host="ar"
-          ./android-configure "$NDK_HOME" 26 arm64
-          make -j"$(nproc)" CC_host=gcc CXX_host=g++ LINK_host=g++ AR_host=ar
-          readelf -d out/Release/node || true
-          mkdir -p "${{ github.workspace }}/.runtime-cache/android-node-arm64"
-          cp out/Release/node "${{ github.workspace }}/.runtime-cache/android-node-arm64/libnode_bin.so"
-          LIBCPP="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so"
-          if [ -f "$LIBCPP" ]; then
-            cp "$LIBCPP" "${{ github.workspace }}/.runtime-cache/android-node-arm64/libc++_shared.so"
-          fi
 
       - name: Stage Node.js arm64 runtime into jniLibs
         run: |
