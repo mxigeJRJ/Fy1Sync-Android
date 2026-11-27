@@ -17,7 +17,8 @@
     "vite.config.ts",
     "vitest.config.ts",
     "playwright.config.ts",
-    "electron"
+    "electron",
+    "mobile"
   ],
   "exclude": [
     "scripts/clock-search-authoring/*.tsx",

@@ -79,6 +79,10 @@ export class PlaybackControls {
   }
   /** Invoke directly from the gesture handler so transient activation is preserved. */
   async toggleNativePip(): Promise<NativePipResult> {
+    if (typeof window !== 'undefined' && window.Fy1SyncAndroid?.enterSystemPip) {
+      const ok = window.Fy1SyncAndroid.enterSystemPip(!this.video.paused)
+      return ok ? { ok: true, active: true, reason: null } : { ok: false, active: false, reason: 'failed' }
+    }
     const document = this.video.ownerDocument
     if (!this.supportsNativePip()) return { ok: false, active: false, reason: 'unsupported' }
     if (this.video.readyState < 1 || !this.video.videoWidth) return { ok: false, active: false, reason: 'not-ready' }

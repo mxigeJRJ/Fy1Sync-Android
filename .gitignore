@@ -52,3 +52,11 @@ AuthKey_*.p8
 *.keychain
 *.keychain-db
 *.provisionprofile
+
+# Android generated assets, native binaries and Gradle caches
+/android/.gradle/
+/android/app/build/
+/android/build/
+/android/local.properties
+/android/app/src/main/assets/
+/android/app/src/main/jniLibs/

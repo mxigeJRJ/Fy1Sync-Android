@@ -11,6 +11,9 @@
   "scripts": {
     "dev": "node scripts/start-dev.mjs",
     "build": "npm run build:wasm && npm run typecheck && vite build && node scripts/build-electron.mjs",
+    "build:mobile": "node scripts/build-mobile.mjs",
+    "android:sync": "node scripts/build-mobile.mjs --sync-android",
+    "mobile:serve": "node scripts/build-mobile.mjs --serve",
     "build:relay": "node scripts/build-relay.mjs",
     "start": "node scripts/start-electron.mjs",
     "start:frame-sync-test": "node scripts/start-frame-sync-test.mjs",

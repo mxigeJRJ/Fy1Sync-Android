@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { BilibiliMetadata, BilibiliSender } from '../core/bilibiliMetadata'
 import { emoteSource, splitBilibiliText } from '../core/bilibiliMetadata'
 import { visibleBilibiliSuperChats, type createBilibiliSuperChatState } from '../core/bilibiliSuperChats'
+import { resolveAppUrl } from '../app/appUrl'
 import './bilibili.css'
 
 export function BilibiliMessage({ text, emotes }: BilibiliMetadata & { text: string }): React.ReactNode {
@@ -12,13 +13,13 @@ export function BilibiliMessage({ text, emotes }: BilibiliMetadata & { text: str
 
 function EmoteImage({ url, text }: { url: string; text: string }): React.ReactNode {
   const [failed, setFailed] = useState(false)
-  const src = emoteSource(url)
+  const src = resolveAppUrl(emoteSource(url))
   return failed || !src ? text : <img className="bili-emote" src={src} alt={text} title={text} referrerPolicy="no-referrer" onError={() => setFailed(true)} />
 }
 
 export function fillBilibiliMessage(node: HTMLElement, text: string, metadata: BilibiliMetadata): void {
   for (const part of splitBilibiliText(text, metadata.emotes)) {
-    const src = emoteSource(part.url)
+    const src = resolveAppUrl(emoteSource(part.url))
     const document = node.ownerDocument
     if (!src) {
       node.append(document.createTextNode(part.text))

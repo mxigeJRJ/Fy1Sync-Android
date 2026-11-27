@@ -69,7 +69,7 @@ export interface DesktopMethods extends FeatureMethods, EmbeddedLoginMethods, Br
 export type DesktopMethod = keyof DesktopMethods
 export interface DanmakuEvent { event: string; data: unknown }
 export interface StreamSyncerBridge {
-  readonly platform?: 'win32' | 'darwin' | 'linux' | 'unknown'
+  readonly platform?: 'win32' | 'darwin' | 'linux' | 'android' | 'web' | 'unknown'
   invoke<K extends DesktopMethod>(method: K, args: DesktopMethods[K]['args']): Promise<ApiResult<DesktopMethods[K]['result']>>
   subscribeDanmaku(room: string, listener: (event: DanmakuEvent) => void): () => void
   subscribeBuffer?(listener: (state: BufferState) => void): () => void

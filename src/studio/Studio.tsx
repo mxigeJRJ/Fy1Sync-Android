@@ -9,6 +9,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { apiClient } from '../app/apiClient'
+import { useViewportProfile } from '../app/deviceLayout'
 import { useDockFold, useFullscreen, useMediaMount, useOverlayVisibility, usePublishedHeight } from '../app/hooks'
 import { useSession, useSessionSnapshot } from '../app/SessionContext'
 import { SEEK_SHORTCUT_STEPS, shortcutActionFor, shortcutTitle } from '../app/shortcuts'
@@ -44,7 +45,9 @@ import { useComposer } from './composer'
 import { Toasts } from './Toasts'
 import { QualityMenu } from './QualityMenu'
 import { DanmakuSwitch, PlayButton, Timeline, Volumes } from './transport'
+import { MobileBottomWorkspace, TouchStageGestures, type MobileTab } from './MobileControls'
 import './studio.css'
+import './mobile.css'
 import { remember, remembered } from '../app/remembered'
 import { EmbeddedLoginOverlay, useEmbeddedLoginState } from './login/EmbeddedLogin'
 import { Favorites } from './favorites/Favorites'
@@ -102,6 +105,12 @@ function StudioView({ settingsAt, setSettingsAt }: {
   const [framing, setFraming] = useState(false)
   const [previewHidden, setPreviewHidden] = useState(false)
   const [addingStream, setAddingStream] = useState(false)
+  const viewport = useViewportProfile()
+  const [mobileTab, setMobileTab] = useState<MobileTab>('chat')
+  const [splitCompare, setSplitCompare] = useState(false)
+  const [stageLocked, setStageLocked] = useState(false)
+  const [brightness, setBrightness] = useState(1)
+  const portraitWorkspace = viewport.layoutMode === 'phone-portrait' || viewport.layoutMode === 'tablet-portrait'
   // 赛程 opens over 添加直播间 or the player and closes back to whichever is behind it.
   const [scheduleFrom, setScheduleFrom] = useState<'intake' | 'source' | null>(null)
   const scheduleOpen = scheduleFrom !== null
@@ -258,11 +267,28 @@ function StudioView({ settingsAt, setSettingsAt }: {
     }
   }, [])
 
+  const toggleChromeOnTap = useCallback(() => {
+    if (stageLocked) {
+      chrome.handlers.onPointerDown()
+      return
+    }
+    chrome.handlers.onPointerDown()
+  }, [chrome.handlers, stageLocked])
+
+  useEffect(() => {
+    if (!portraitWorkspace && splitCompare) setSplitCompare(false)
+    if (portraitWorkspace && stageLocked) setStageLocked(false)
+  }, [portraitWorkspace, splitCompare, stageLocked])
+
   return (
     <div
       className="studio"
       ref={root}
-      data-chat={chatOpen ? 'open' : 'closed'}
+      data-chat={chatOpen && !portraitWorkspace ? 'open' : 'closed'}
+      data-layout={viewport.layoutMode}
+      data-touch={viewport.isTouch || undefined}
+      data-split-compare={(portraitWorkspace && splitCompare) || undefined}
+      data-locked={stageLocked || undefined}
     >
       <DanmakuActionsProvider onOpenRecords={openRecords}>
         <main className="theater" ref={theater} data-chrome={chrome.visible ? 'on' : 'off'} {...chrome.handlers}
@@ -282,16 +308,18 @@ function StudioView({ settingsAt, setSettingsAt }: {
                   previewToggle={role === otherRole && snapshot.media[role].status !== 'empty'
                     ? { visible: !previewHidden, onChange: (visible) => setPreviewHidden(!visible) } : null} />
               ))}
-              <button type="button" className="icon-btn glass small"
-                {...popoverTrigger(ADD_STREAM_POPOVER, addingStream, () => setAddingStream((open) => !open))}
-                aria-label="同屏观看其他直播间" title="同屏观看其他直播间">
-                <Icon name="plus" />
-              </button>
+              {!portraitWorkspace && (
+                <button type="button" className="icon-btn glass small"
+                  {...popoverTrigger(ADD_STREAM_POPOVER, addingStream, () => setAddingStream((open) => !open))}
+                  aria-label="同屏观看其他直播间" title="同屏观看其他直播间">
+                  <Icon name="plus" />
+                </button>
+              )}
             </div>
             {/* With the chat open, 设置 lives in its header; without it, here. */}
-            {!chatOpen && (
+            {(!chatOpen || portraitWorkspace) && (
               <div className="topbar-tools">
-                {hasSidebar && (
+                {hasSidebar && !portraitWorkspace && (
                   <button type="button" className="icon-btn glass" onClick={() => setChat(true)} aria-label="展开弹幕" title={shortcutTitle('弹幕列表', snapshot.settings.shortcuts.toggleSidebar, snapshot.settings.shortcutsEnabled)}>
                     <Icon name="chat" />
                   </button>
@@ -304,41 +332,59 @@ function StudioView({ settingsAt, setSettingsAt }: {
           </header>
 
           <ExtraStreams adding={addingStream} onAddingChange={setAddingStream} primaryRef={primary}>
-            {(split) => <>
-              <div className="theater-main" ref={mountMain} data-role={mainRole} />
-              <DanmakuStage onReply={() => setChat(true)} />
-              {mainCommercialBreak && !commercialDismissed && (
-                <div className="commercial-banner" role="status" aria-live="polite">
-                  <span className="commercial-dot" aria-hidden="true" />
-                  <span>{TWITCH_COMMERCIAL_BREAK_NOTICE}</span>
-                  <button type="button" aria-label="关闭广告提示" onClick={() => setCommercialDismissed(true)}>
-                    <Icon name="close" />
-                  </button>
-                </div>
-              )}
-              {camera.available && camera.config && <CameraOverlay key={camera.room} config={camera.config} onWindow={camera.setWindow} stageRef={primary} fitStage={split} onUpscaleState={setCameraUpscale} />}
+            {(split) => {
+              const stageContent = <>
+                <div className="theater-main" ref={mountMain} data-role={mainRole} />
+                <DanmakuStage onReply={() => {
+                  if (portraitWorkspace) setMobileTab('chat')
+                  else setChat(true)
+                }} />
+                {mainCommercialBreak && !commercialDismissed && (
+                  <div className="commercial-banner" role="status" aria-live="polite">
+                    <span className="commercial-dot" aria-hidden="true" />
+                    <span>{TWITCH_COMMERCIAL_BREAK_NOTICE}</span>
+                    <button type="button" aria-label="关闭广告提示" onClick={() => setCommercialDismissed(true)}>
+                      <Icon name="close" />
+                    </button>
+                  </div>
+                )}
+                {camera.available && camera.config && <CameraOverlay key={camera.room} config={camera.config} onWindow={camera.setWindow} stageRef={primary} fitStage={split} onUpscaleState={setCameraUpscale} />}
 
-              {snapshot.media[otherRole].status !== 'empty' && !previewHidden ? (
-                <PreviewPip
-                  role={otherRole}
-                  mountRef={mountOther}
-                  stageRef={primary}
-                  fitStage={split}
-                  commercialBreak={otherCommercialBreak}
-                  onSwap={() => session.swapRoles()}
-                  onHide={() => setPreviewHidden(true)}
-                />
-              ) : (
-                // The other element still needs a parent while hidden, or it would be detached.
-                <span className="pip-parked" ref={mountOther} aria-hidden="true" />
-              )}
+                {snapshot.media[otherRole].status !== 'empty' && !previewHidden ? (
+                  <PreviewPip
+                    role={otherRole}
+                    mountRef={mountOther}
+                    stageRef={primary}
+                    fitStage={split}
+                    touchMode={viewport.isTouch}
+                    commercialBreak={otherCommercialBreak}
+                    onSwap={() => session.swapRoles()}
+                    onHide={() => setPreviewHidden(true)}
+                  />
+                ) : (
+                  // The other element still needs a parent while hidden, or it would be detached.
+                  <span className="pip-parked" ref={mountOther} aria-hidden="true" />
+                )}
 
-              {empty && !intake && (
-                <div className="theater-empty">
-                  <button type="button" className="btn-glass" onClick={() => setIntake(true)}>添加直播间</button>
-                </div>
-              )}
-            </>}
+                {empty && !intake && (
+                  <div className="theater-empty">
+                    <button type="button" className="btn-glass" onClick={() => setIntake(true)}>添加直播间</button>
+                  </div>
+                )}
+              </>
+              if (!viewport.isTouch || portraitWorkspace) return stageContent
+              return (
+                <TouchStageGestures
+                  locked={stageLocked}
+                  onToggleLock={() => setStageLocked(v => !v)}
+                  onToggleChrome={toggleChromeOnTap}
+                  brightness={brightness}
+                  onBrightnessChange={setBrightness}
+                >
+                  {stageContent}
+                </TouchStageGestures>
+              )
+            }}
           </ExtraStreams>
 
           <Toasts />
@@ -375,7 +421,39 @@ function StudioView({ settingsAt, setSettingsAt }: {
           {intake && <Intake onClose={closeIntake} onSchedule={() => setScheduleFrom('intake')} onFavorites={() => setFavorites(true)} />}
         </main>
 
-        {chatOpen && (
+        {portraitWorkspace && (
+          <>
+            <div className="mobile-sync-strip">
+              <HuyaFallbackPrompt />
+              <PlaybackRecoveryPrompt />
+              <div className="mobile-sync-strip-row">
+                <SyncCapsule />
+                <AutoAlign onOpenFrameSettings={() => openSettings('frame-matching')} />
+              </div>
+            </div>
+            <MobileBottomWorkspace
+              activeTab={mobileTab}
+              onTabChange={setMobileTab}
+              splitCompare={splitCompare}
+              onToggleSplitCompare={() => setSplitCompare(v => !v)}
+              onOpenIntake={() => setIntake(true)}
+              onOpenSchedule={() => setScheduleFrom('source')}
+              onOpenFavorites={() => setFavorites(true)}
+              onOpenSettings={() => openSettings()}
+              onOpenTuning={() => setTuning(open => !open)}
+              onOpenFraming={() => setFraming(true)}
+              camera={camera}
+              cameraUpscale={cameraUpscale}
+              stageRef={primary}
+              chatContent={
+                <ChatDrawer onClose={() => setChat(false)} onOpenSettings={openSettings} onOpenRecords={openRecords}
+                  douyuLottery={douyuRoom ? lottery : undefined} platformActivities={platformRooms.cards} restrictedChatSources={restrictedChatSources} />
+              }
+            />
+          </>
+        )}
+
+        {!portraitWorkspace && chatOpen && (
           <ChatDrawer onClose={() => setChat(false)} onOpenSettings={openSettings} onOpenRecords={openRecords}
             douyuLottery={douyuRoom ? lottery : undefined} platformActivities={platformRooms.cards} restrictedChatSources={restrictedChatSources} />
         )}

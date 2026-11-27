@@ -69,6 +69,7 @@ export function PreviewPip({
   mountRef,
   stageRef,
   fitStage = false,
+  touchMode = false,
   commercialBreak = false,
   onSwap,
   onHide,
@@ -77,6 +78,7 @@ export function PreviewPip({
   mountRef: (node: HTMLDivElement | null) => void
   stageRef: React.RefObject<HTMLDivElement | null>
   fitStage?: boolean
+  touchMode?: boolean
   commercialBreak?: boolean
   onSwap: () => void
   onHide: () => void
@@ -343,6 +345,23 @@ export function PreviewPip({
       <button type="button" className="pip-hide" onClick={onHide} aria-label="隐藏小画面" title="隐藏小画面">
         <Icon name="close" />
       </button>
+      {touchMode && stage.width > 0 && (
+        <div className="pip-touch-bar" onPointerDown={(e) => e.stopPropagation()}>
+          <button
+            type="button"
+            className="pip-touch-btn"
+            aria-label="切换小窗大小"
+            onClick={(e) => {
+              e.stopPropagation()
+              const current = measureCurrentWindow()
+              const nextWidth = current.width < 0.23 ? 0.28 : current.width < 0.36 ? 0.40 : 0.19
+              commit(clampAspectWindow({ ...current, width: nextWidth }, stage, aspect, PREVIEW_WIDTH_BOUNDS))
+            }}
+          >
+            缩放
+          </button>
+        </div>
+      )}
       <div className="pip-handles" aria-hidden="true">
         {RESIZE_HANDLES.map((handle) => (
           <span

@@ -1,12 +1,15 @@
 import { StrictMode, Suspense, lazy } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ErrorBoundary } from './ui/ErrorBoundary'
+import { installWebBridgeIfNeeded } from './app/webBridge'
 import { Session } from './app/session'
 import { SessionProvider } from './app/SessionContext'
 import { Studio } from './studio/Studio'
 import { TitleBar } from './studio/TitleBar'
 import { FrontendReady } from './app/FrontendReady'
 import './studio/titlebar.css'
+
+installWebBridgeIfNeeded()
 
 const PipPage = lazy(() => import('./studio/pip/PipPage'))
 

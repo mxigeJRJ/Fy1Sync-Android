@@ -1,0 +1,121 @@
+name: Android APK Build
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'android-v*'
+    paths:
+      - 'android/**'
+      - 'mobile/**'
+      - 'src/**'
+      - 'server/**'
+      - 'crates/**'
+      - 'scripts/build-mobile.mjs'
+      - '.github/workflows/android-apk.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-apk:
+    name: Build Android arm64-v8a APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Rust + wasm32 target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Build frontend, WASM & mobile backend, and sync Android assets
+        run: npm run android:sync
+
+      - name: Setup Android SDK & NDK r26d
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-35 build-tools;35.0.0 ndk;26.3.11579264'
+
+      - name: Download Android arm64 static FFmpeg
+        run: |
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a
+          curl -fL "https://github.com/Tyrrrz/FFmpegBin/releases/latest/download/ffmpeg-android-arm64.zip" -o /tmp/ffmpeg-android.zip
+          unzip -o /tmp/ffmpeg-android.zip -d /tmp/ffmpeg-extract
+          mv /tmp/ffmpeg-extract/ffmpeg android/app/src/main/jniLibs/arm64-v8a/libffmpeg.so
+          chmod +x android/app/src/main/jniLibs/arm64-v8a/libffmpeg.so
+
+      - name: Cache compiled Node.js v22.15.0 Android arm64 runtime
+        id: node-android-cache
+        uses: actions/cache@v4
+        with:
+          path: .runtime-cache/android-node-arm64
+          key: android-node-v22.15.0-ndk26.3-api26
+
+      - name: Cross-compile Node.js v22.15.0 for Android arm64
+        if: steps.node-android-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          NDK_HOME="$ANDROID_HOME/ndk/26.3.11579264"
+          rm -rf /tmp/node-src
+          git clone --depth 1 --branch v22.15.0 https://github.com/nodejs/node.git /tmp/node-src
+          cd /tmp/node-src
+          ./android-configure patch || true
+          ./android-configure "$NDK_HOME" 26 arm64
+          make -j"$(nproc)"
+          readelf -d out/Release/node || true
+          mkdir -p "${{ github.workspace }}/.runtime-cache/android-node-arm64"
+          cp out/Release/node "${{ github.workspace }}/.runtime-cache/android-node-arm64/libnode_bin.so"
+          LIBCPP="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so"
+          if [ -f "$LIBCPP" ]; then
+            cp "$LIBCPP" "${{ github.workspace }}/.runtime-cache/android-node-arm64/libc++_shared.so"
+          fi
+
+      - name: Stage Node.js arm64 runtime into jniLibs
+        run: |
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a
+          cp .runtime-cache/android-node-arm64/libnode_bin.so android/app/src/main/jniLibs/arm64-v8a/libnode_bin.so
+          chmod +x android/app/src/main/jniLibs/arm64-v8a/libnode_bin.so
+          if [ -f .runtime-cache/android-node-arm64/libc++_shared.so ]; then
+            cp .runtime-cache/android-node-arm64/libc++_shared.so android/app/src/main/jniLibs/arm64-v8a/libc++_shared.so
+          fi
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Build Debug & Release APKs
+        working-directory: android
+        run: gradle assembleDebug assembleRelease --no-daemon
+
+      - name: Upload APK artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Fy1Sync-android-arm64-apks
+          path: |
+            android/app/build/outputs/apk/debug/app-debug.apk
+            android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
