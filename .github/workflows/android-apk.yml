@@ -82,9 +82,12 @@ jobs:
           rm -rf /tmp/node-src
           git clone --depth 1 --branch v22.15.0 https://github.com/nodejs/node.git /tmp/node-src
           cd /tmp/node-src
-          ./android-configure patch || true
+          export CC_host="gcc"
+          export CXX_host="g++"
+          export LINK_host="g++"
+          export AR_host="ar"
           ./android-configure "$NDK_HOME" 26 arm64
-          make -j"$(nproc)"
+          make -j"$(nproc)" CC_host=gcc CXX_host=g++ LINK_host=g++ AR_host=ar
           readelf -d out/Release/node || true
           mkdir -p "${{ github.workspace }}/.runtime-cache/android-node-arm64"
           cp out/Release/node "${{ github.workspace }}/.runtime-cache/android-node-arm64/libnode_bin.so"
