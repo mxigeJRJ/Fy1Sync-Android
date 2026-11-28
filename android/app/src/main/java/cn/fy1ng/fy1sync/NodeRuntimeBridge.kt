@@ -39,7 +39,8 @@ object NodeRuntimeBridge {
             return port
         }
 
-        val pb = ProcessBuilder(nodeBin.absolutePath, serverScript)
+        val certPem = File(backendDir, "cert.pem")
+        val pb = ProcessBuilder(nodeBin.absolutePath, "--use-bundled-ca", serverScript)
         pb.directory(backendDir)
         pb.redirectErrorStream(true)
         pb.environment().apply {
@@ -49,6 +50,9 @@ object NodeRuntimeBridge {
             put("FY1SYNC_CLIENT_DIR", clientDir.absolutePath)
             put("FY1SYNC_NATIVE_BRIDGE_URL", nativeBridgeUrl)
             put("LD_LIBRARY_PATH", nativeLibDir.absolutePath)
+            put("TMPDIR", context.cacheDir.absolutePath)
+            put("HOME", dataDir.absolutePath)
+            if (certPem.exists()) put("SSL_CERT_FILE", certPem.absolutePath)
             if (ffmpegBin.exists()) put("STREAM_SYNC_FFMPEG", ffmpegBin.absolutePath)
             if (ffprobeBin.exists()) put("STREAM_SYNC_FFPROBE", ffprobeBin.absolutePath)
         }

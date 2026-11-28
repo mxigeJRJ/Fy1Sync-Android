@@ -22,61 +22,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build-node:
-    name: Build Android arm64 Node.js v22.15.0
-    runs-on: ubuntu-24.04
-    timeout-minutes: 240
-
-    steps:
-      - name: Cache compiled Node.js v22.15.0 Android arm64 runtime
-        id: node-android-cache
-        uses: actions/cache@v4
-        with:
-          path: .runtime-cache/android-node-arm64
-          key: android-node-v22.15.0-ndk26.3-api26
-
-      - name: Setup Android NDK r26d
-        if: steps.node-android-cache.outputs.cache-hit != 'true'
-        uses: android-actions/setup-android@v3
-        with:
-          packages: 'ndk;26.3.11579264'
-
-      - name: Cross-compile Node.js v22.15.0 for Android arm64
-        if: steps.node-android-cache.outputs.cache-hit != 'true'
-        run: |
-          set -euo pipefail
-          NDK_HOME="$ANDROID_HOME/ndk/26.3.11579264"
-          rm -rf /tmp/node-src
-          git clone --depth 1 --branch v22.15.0 https://github.com/nodejs/node.git /tmp/node-src
-          cd /tmp/node-src
-          export CC_host="gcc"
-          export CXX_host="g++"
-          export LINK_host="g++"
-          export AR_host="ar"
-          ./android-configure "$NDK_HOME" 26 arm64
-          make -j"$(nproc)" node CC_host=gcc CXX_host=g++ LINK_host=g++ AR_host=ar
-          ls -lh out/Release/node
-          readelf -d out/Release/node || true
-          mkdir -p "${{ github.workspace }}/.runtime-cache/android-node-arm64"
-          cp out/Release/node "${{ github.workspace }}/.runtime-cache/android-node-arm64/libnode_bin.so"
-          LIBCPP="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so"
-          if [ -f "$LIBCPP" ]; then
-            cp "$LIBCPP" "${{ github.workspace }}/.runtime-cache/android-node-arm64/libc++_shared.so"
-          fi
-
-      - name: Upload Node runtime artifact for APK job
-        uses: actions/upload-artifact@v4
-        with:
-          name: node-android-arm64-v22.15.0
-          path: .runtime-cache/android-node-arm64
-          retention-days: 7
-          if-no-files-found: error
-
   build-apk:
     name: Build Android arm64-v8a APK
-    needs: build-node
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
@@ -99,6 +48,9 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
 
+      - name: Install patchelf for ELF SONAME normalization
+        run: sudo apt-get update && sudo apt-get install -y patchelf binutils
+
       - name: Install npm dependencies
         run: npm ci
 
@@ -118,20 +70,154 @@ jobs:
           mv /tmp/ffmpeg-extract/ffmpeg android/app/src/main/jniLibs/arm64-v8a/libffmpeg.so
           chmod +x android/app/src/main/jniLibs/arm64-v8a/libffmpeg.so
 
-      - name: Download compiled Node.js v22.15.0 Android arm64 runtime
-        uses: actions/download-artifact@v4
-        with:
-          name: node-android-arm64-v22.15.0
-          path: .runtime-cache/android-node-arm64
-
-      - name: Stage Node.js arm64 runtime into jniLibs
+      - name: Fetch and relocate prebuilt Android arm64 Node.js runtime (Termux LTS)
         run: |
-          mkdir -p android/app/src/main/jniLibs/arm64-v8a
-          cp .runtime-cache/android-node-arm64/libnode_bin.so android/app/src/main/jniLibs/arm64-v8a/libnode_bin.so
-          chmod +x android/app/src/main/jniLibs/arm64-v8a/libnode_bin.so
-          if [ -f .runtime-cache/android-node-arm64/libc++_shared.so ]; then
-            cp .runtime-cache/android-node-arm64/libc++_shared.so android/app/src/main/jniLibs/arm64-v8a/libc++_shared.so
-          fi
+          python3 - <<'PY'
+          import os, re, shutil, subprocess, urllib.request
+          from pathlib import Path
+
+          REPO_BASE = "https://packages.termux.dev/apt/termux-main"
+          INDEX_URL = f"{REPO_BASE}/dists/stable/main/binary-aarch64/Packages"
+          WORK = Path("/tmp/termux-node")
+          ROOT = WORK / "root"
+          DEBS = WORK / "debs"
+          JNILIBS = Path("android/app/src/main/jniLibs/arm64-v8a")
+          BACKEND_ASSETS = Path("android/app/src/main/assets/mobile-backend")
+          shutil.rmtree(WORK, ignore_errors=True)
+          ROOT.mkdir(parents=True)
+          DEBS.mkdir(parents=True)
+          JNILIBS.mkdir(parents=True, exist_ok=True)
+          BACKEND_ASSETS.mkdir(parents=True, exist_ok=True)
+
+          print(f"Downloading Termux Packages index from {INDEX_URL}...")
+          raw = urllib.request.urlopen(INDEX_URL, timeout=60).read().decode("utf-8", errors="replace")
+          pkgs = {}
+          for block in raw.strip().split("\n\n"):
+              meta = {}
+              cur = None
+              for line in block.splitlines():
+                  if line.startswith(" ") and cur:
+                      meta[cur] += " " + line.strip()
+                  elif ":" in line:
+                      k, v = line.split(":", 1)
+                      cur = k.strip()
+                      meta[cur] = v.strip()
+              if "Package" in meta:
+                  pkgs[meta["Package"]] = meta
+
+          target_pkg = "nodejs-lts" if "nodejs-lts" in pkgs else "nodejs"
+          print(f"Selected package: {target_pkg} version={pkgs[target_pkg].get('Version')}")
+
+          wanted = [target_pkg, "ca-certificates"]
+          seen = set()
+          queue = list(wanted)
+          while queue:
+              name = queue.pop(0)
+              if name in seen or name not in pkgs:
+                  continue
+              seen.add(name)
+              deps = pkgs[name].get("Depends", "")
+              for part in deps.split(","):
+                  dep = part.strip().split("|")[0].strip().split(" ")[0].split(":")[0].strip()
+                  if dep and dep not in seen and dep in pkgs:
+                      queue.append(dep)
+
+          print("Resolved Termux dependency closure:", sorted(seen))
+          for name in sorted(seen):
+              rel_url = pkgs[name]["Filename"]
+              deb_path = DEBS / f"{name}.deb"
+              url = f"{REPO_BASE}/{rel_url}"
+              print(f"Downloading {name} -> {url}")
+              urllib.request.urlretrieve(url, deb_path)
+              subprocess.run(["dpkg-deb", "-x", str(deb_path), str(ROOT)], check=True)
+
+          usr = ROOT / "data/data/com.termux/files/usr"
+          node_bin = usr / "bin/node"
+          lib_dir = usr / "lib"
+          cert_src = usr / "etc/tls/cert.pem"
+          if cert_src.exists():
+              shutil.copy2(cert_src, BACKEND_ASSETS / "cert.pem")
+              print(f"Bundled CA cert.pem ({cert_src.stat().st_size} bytes)")
+
+          SYSTEM_LIBS = {
+              "libc.so", "libm.so", "libdl.so", "liblog.so",
+              "libandroid.so", "libmediandk.so", "libOpenSLES.so"
+          }
+
+          def read_needed(elf_path: Path):
+              out = subprocess.check_output(["readelf", "-d", str(elf_path)], text=True, stderr=subprocess.STDOUT)
+              return re.findall(r"\(NEEDED\)\s+Shared library:\s+\[([^\]]+)\]", out)
+
+          def map_lib_name(soname: str) -> str:
+              if soname == "libc++_shared.so":
+                  return "libc++_shared.so"
+              stem = soname.split(".so")[0]
+              if not stem.startswith("lib"):
+                  stem = "lib" + stem
+              return f"libt_{stem[3:]}.so"
+
+          # Discover transitive closure of shared libraries actually needed by node
+          rename_map = {}
+          src_map = {}
+          lib_queue = []
+          for dep in read_needed(node_bin):
+              if dep not in SYSTEM_LIBS:
+                  lib_queue.append(dep)
+
+          visited_deps = set()
+          while lib_queue:
+              dep = lib_queue.pop(0)
+              if dep in visited_deps or dep in SYSTEM_LIBS:
+                  continue
+              visited_deps.add(dep)
+              candidate = (lib_dir / dep).resolve()
+              if not candidate.exists():
+                  raise RuntimeError(f"Missing shared library {dep} under {lib_dir}")
+              mapped = map_lib_name(dep)
+              rename_map[dep] = mapped
+              src_map[mapped] = candidate
+              for sub_dep in read_needed(candidate):
+                  if sub_dep not in SYSTEM_LIBS and sub_dep not in visited_deps:
+                      lib_queue.append(sub_dep)
+
+          staged_files = []
+          dst_node = JNILIBS / "libnode_bin.so"
+          shutil.copy2(node_bin.resolve(), dst_node)
+          staged_files.append((dst_node, False))
+
+          for mapped, src_path in sorted(src_map.items()):
+              dst_lib = JNILIBS / mapped
+              shutil.copy2(src_path, dst_lib)
+              staged_files.append((dst_lib, True))
+              print(f"Staged {src_path.name} -> {mapped} ({dst_lib.stat().st_size} bytes)")
+
+          for elf, is_lib in staged_files:
+              os.chmod(elf, 0o755)
+              needed = read_needed(elf)
+              cmd = ["patchelf", "--set-rpath", "$ORIGIN"]
+              if is_lib:
+                  cmd += ["--set-soname", elf.name]
+              for dep in needed:
+                  if dep in rename_map and dep != rename_map[dep]:
+                      cmd += ["--replace-needed", dep, rename_map[dep]]
+              cmd.append(str(elf))
+              subprocess.run(cmd, check=True)
+
+          # Verify ELF interpreter & full NEEDED closure inside jniLibs/arm64-v8a
+          prog_headers = subprocess.check_output(["readelf", "-l", str(dst_node)], text=True)
+          print(prog_headers)
+          if "/system/bin/linker64" not in prog_headers:
+              raise RuntimeError("Unexpected ELF interpreter on libnode_bin.so")
+
+          for elf, _ in staged_files:
+              needed = read_needed(elf)
+              print(f"Verified {elf.name} NEEDED={needed}")
+              for dep in needed:
+                  if dep in SYSTEM_LIBS:
+                      continue
+                  if not (JNILIBS / dep).exists():
+                      raise RuntimeError(f"Unresolved NEEDED {dep} in {elf.name}")
+          PY
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
