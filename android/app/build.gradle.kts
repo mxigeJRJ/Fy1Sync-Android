@@ -11,7 +11,7 @@ android {
         applicationId = "cn.fy1ng.fy1sync"
         minSdk = 26
         targetSdk = 35
-        versionCode = 610
+        versionCode = 611
         versionName = "0.6.1"
 
         ndk {

@@ -48,8 +48,8 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
 
-      - name: Install patchelf for ELF SONAME normalization
-        run: sudo apt-get update && sudo apt-get install -y patchelf binutils
+      - name: Install binutils for ELF verification
+        run: sudo apt-get update && sudo apt-get install -y binutils
 
       - name: Install npm dependencies
         run: npm ci
@@ -70,10 +70,10 @@ jobs:
           mv /tmp/ffmpeg-extract/ffmpeg android/app/src/main/jniLibs/arm64-v8a/libffmpeg.so
           chmod +x android/app/src/main/jniLibs/arm64-v8a/libffmpeg.so
 
-      - name: Fetch and relocate prebuilt Android arm64 Node.js runtime (Termux LTS)
+      - name: Fetch and normalize prebuilt Android arm64 Node.js runtime (in-place ELF patch)
         run: |
           python3 - <<'PY'
-          import os, re, shutil, subprocess, urllib.request
+          import os, re, shutil, struct, subprocess, urllib.request
           from pathlib import Path
 
           REPO_BASE = "https://packages.termux.dev/apt/termux-main"
@@ -151,19 +151,21 @@ jobs:
           def map_lib_name(soname: str) -> str:
               if soname == "libc++_shared.so":
                   return "libc++_shared.so"
-              stem = soname.split(".so")[0]
+              if soname.endswith(".so"):
+                  return soname
+              # e.g. libssl.so.3 -> libtssl.so (len 11 -> len 10, strictly <= original length!)
+              stem = soname.split(".so.")[0]
               if not stem.startswith("lib"):
-                  stem = "lib" + stem
-              return f"libt_{stem[3:]}.so"
+                  raise RuntimeError(f"Unexpected SONAME format: {soname}")
+              mapped = f"libt{stem[3:]}.so"
+              if len(mapped) > len(soname):
+                  raise RuntimeError(f"Mapped name {mapped} longer than {soname}")
+              return mapped
 
           # Discover transitive closure of shared libraries actually needed by node
           rename_map = {}
           src_map = {}
-          lib_queue = []
-          for dep in read_needed(node_bin):
-              if dep not in SYSTEM_LIBS:
-                  lib_queue.append(dep)
-
+          lib_queue = [d for d in read_needed(node_bin) if d not in SYSTEM_LIBS]
           visited_deps = set()
           while lib_queue:
               dep = lib_queue.pop(0)
@@ -191,19 +193,93 @@ jobs:
               staged_files.append((dst_lib, True))
               print(f"Staged {src_path.name} -> {mapped} ({dst_lib.stat().st_size} bytes)")
 
+          def patch_elf_dynstr_inplace(elf_path: Path, rename: dict):
+              """Patch DT_NEEDED / DT_SONAME / DT_VERNEED / DT_RUNPATH strings in-place inside .dynstr
+              without moving PT_INTERP, PT_NOTE, or adding PT_LOAD segments."""
+              data = bytearray(elf_path.read_bytes())
+              if data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
+                  raise RuntimeError(f"Not an ELF64 LE file: {elf_path}")
+              e_phoff, = struct.unpack_from("<Q", data, 32)
+              e_phentsize, e_phnum = struct.unpack_from("<HH", data, 54)
+
+              loads = []
+              dyn_off = dyn_sz = 0
+              for i in range(e_phnum):
+                  p_type, p_flags, p_offset, p_vaddr, p_paddr, p_filesz, p_memsz, p_align = struct.unpack_from(
+                      "<IIQQQQQQ", data, e_phoff + i * e_phentsize
+                  )
+                  if p_type == 1:
+                      loads.append((p_vaddr, p_filesz, p_offset))
+                  elif p_type == 2:
+                      dyn_off, dyn_sz = p_offset, p_filesz
+
+              def vaddr_to_off(va: int) -> int:
+                  for p_vaddr, p_filesz, p_offset in loads:
+                      if p_vaddr <= va < p_vaddr + p_filesz:
+                          return p_offset + (va - p_vaddr)
+                  raise RuntimeError(f"vaddr {va:#x} not in any PT_LOAD")
+
+              DT_NEEDED, DT_STRTAB, DT_STRSZ, DT_SONAME = 1, 5, 10, 14
+              DT_RPATH, DT_RUNPATH, DT_VERNEED, DT_VERNEEDNUM = 15, 29, 0x6ffffffe, 0x6fffffff
+
+              strtab_va = strtab_sz = verneed_va = verneed_num = 0
+              str_indices = []
+              for pos in range(dyn_off, dyn_off + dyn_sz, 16):
+                  d_tag, d_val = struct.unpack_from("<qQ", data, pos)
+                  if d_tag == 0:
+                      break
+                  if d_tag == DT_STRTAB:
+                      strtab_va = d_val
+                  elif d_tag == DT_STRSZ:
+                      strtab_sz = d_val
+                  elif d_tag in (DT_NEEDED, DT_SONAME, DT_RPATH, DT_RUNPATH):
+                      str_indices.append((d_tag, d_val))
+                  elif d_tag == DT_VERNEED:
+                      verneed_va = d_val
+                  elif d_tag == DT_VERNEEDNUM:
+                      verneed_num = d_val
+
+              strtab_off = vaddr_to_off(strtab_va)
+              if verneed_va and verneed_num:
+                  cur = vaddr_to_off(verneed_va)
+                  for _ in range(verneed_num):
+                      vn_version, vn_cnt, vn_file, vn_aux, vn_next = struct.unpack_from("<HHIII", data, cur)
+                      str_indices.append(("VERNEED", vn_file))
+                      if vn_next == 0:
+                          break
+                      cur += vn_next
+
+              patched_offsets = set()
+              for tag, s_off in str_indices:
+                  if s_off >= strtab_sz or s_off in patched_offsets:
+                      continue
+                  end = data.index(0, strtab_off + s_off, strtab_off + strtab_sz)
+                  old_bytes = bytes(data[strtab_off + s_off : end])
+                  old_str = old_bytes.decode("utf-8")
+                  new_str = None
+                  if tag in (DT_RPATH, DT_RUNPATH) and "/data/data/com.termux" in old_str:
+                      new_str = "/system/lib64"
+                  elif old_str in rename and rename[old_str] != old_str:
+                      new_str = rename[old_str]
+                  if new_str is not None:
+                      if s_off > 0 and data[strtab_off + s_off - 1] != 0:
+                          raise RuntimeError(f"Tail-merged string in {elf_path.name}: {old_str}")
+                      if len(new_str.encode("utf-8")) > len(old_bytes):
+                          raise RuntimeError(f"Replacement too long: {old_str} -> {new_str}")
+                      padded = new_str.encode("utf-8").ljust(len(old_bytes), b"\x00")
+                      data[strtab_off + s_off : end] = padded
+                      patched_offsets.add(s_off)
+                      print(f"  {elf_path.name}: {tag} {old_str} -> {new_str}")
+
+              elf_path.write_bytes(data)
+
           for elf, is_lib in staged_files:
               os.chmod(elf, 0o755)
-              needed = read_needed(elf)
-              cmd = ["patchelf", "--set-rpath", "$ORIGIN"]
-              if is_lib:
-                  cmd += ["--set-soname", elf.name]
-              for dep in needed:
-                  if dep in rename_map and dep != rename_map[dep]:
-                      cmd += ["--replace-needed", dep, rename_map[dep]]
-              cmd.append(str(elf))
-              subprocess.run(cmd, check=True)
+              before_size = elf.stat().st_size
+              patch_elf_dynstr_inplace(elf, rename_map)
+              assert elf.stat().st_size == before_size
 
-          # Verify ELF interpreter & full NEEDED closure inside jniLibs/arm64-v8a
+          # Verify ELF program headers & full NEEDED closure inside jniLibs/arm64-v8a
           prog_headers = subprocess.check_output(["readelf", "-l", str(dst_node)], text=True)
           print(prog_headers)
           if "/system/bin/linker64" not in prog_headers:
@@ -211,7 +287,10 @@ jobs:
 
           for elf, _ in staged_files:
               needed = read_needed(elf)
+              dyn_out = subprocess.check_output(["readelf", "-d", str(elf)], text=True)
               print(f"Verified {elf.name} NEEDED={needed}")
+              if "/data/data/com.termux" in dyn_out:
+                  raise RuntimeError(f"Remaining Termux path in dynamic section of {elf.name}")
               for dep in needed:
                   if dep in SYSTEM_LIBS:
                       continue

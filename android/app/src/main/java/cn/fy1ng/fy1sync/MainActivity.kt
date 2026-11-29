@@ -14,6 +14,7 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -30,13 +31,13 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var nativeBridgeServer: NativeBridgeServer? = null
+    private var nativePort: Int = 0
     private var backendPort: Int = 19480
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -59,18 +60,56 @@ class MainActivity : AppCompatActivity() {
         configureWebView(webView)
         registerBackHandler()
 
-        val nativePort = startNativeBridge()
-        startForegroundMediaService()
+        nativePort = startNativeBridge()
+        runCatching { startForegroundMediaService() }
+        launchBackendAndLoad()
+    }
 
+    private fun launchBackendAndLoad() {
+        showLoadingPlaceholder()
         scope.launch {
-            backendPort = withContext(Dispatchers.IO) {
+            val result = withContext(Dispatchers.IO) {
                 NodeRuntimeBridge.ensureBackendStarted(
                     context = applicationContext,
                     nativeBridgeUrl = "http://127.0.0.1:$nativePort"
                 )
             }
-            webView.loadUrl("http://127.0.0.1:$backendPort/")
+            backendPort = result.port
+            if (result.ready) {
+                webView.loadUrl("http://127.0.0.1:${result.port}/")
+            } else {
+                showStartupDiagnostics(result.errorSummary ?: "本地服务未能启动", result.logs)
+            }
         }
+    }
+
+    private fun showLoadingPlaceholder() {
+        val html = """
+            <!doctype html><html><body style="margin:0;background:#0d0d0f;color:#e6e8ec;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;">
+              <div style="text-align:center;padding:24px;">
+                <div style="font-size:18px;font-weight:600;margin-bottom:8px;">正在启动 Fy1Sync 本地引擎...</div>
+                <div style="font-size:13px;color:#9aa0aa;">首次启动正在初始化解码与弹幕服务</div>
+              </div>
+            </body></html>
+        """.trimIndent()
+        webView.loadDataWithBaseURL("http://127.0.0.1/boot", html, "text/html", "utf-8", null)
+    }
+
+    private fun escapeHtml(text: String): String = text
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+
+    private fun showStartupDiagnostics(summary: String, logs: String) {
+        val html = """
+            <!doctype html><html><body style="margin:0;background:#0d0d0f;color:#e6e8ec;font-family:sans-serif;padding:28px 20px;box-sizing:border-box;">
+              <h2 style="margin:0 0 10px;font-size:18px;color:#ff6b6b;">本地服务启动失败</h2>
+              <p style="margin:0 0 14px;font-size:14px;color:#d0d5dd;">${escapeHtml(summary)}</p>
+              <button onclick="window.Fy1SyncAndroid && window.Fy1SyncAndroid.retryBackendStart()" style="padding:10px 18px;border:0;border-radius:8px;background:#2f6fed;color:#fff;font-size:14px;margin-bottom:16px;">重新启动服务</button>
+              <pre style="white-space:pre-wrap;word-break:break-all;background:#16181d;border:1px solid #2b2f3a;border-radius:8px;padding:12px;font-size:12px;line-height:1.5;color:#cbd5e1;max-height:68vh;overflow:auto;">${escapeHtml(logs)}</pre>
+            </body></html>
+        """.trimIndent()
+        webView.loadDataWithBaseURL("http://127.0.0.1/diagnostics", html, "text/html", "utf-8", null)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -92,6 +131,19 @@ class MainActivity : AppCompatActivity() {
                 val url = request?.url ?: return false
                 if (url.host == "127.0.0.1" || url.host == "localhost") return false
                 return true
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                super.onReceivedError(view, request, error)
+                if (request?.isForMainFrame == true && (request.url.host == "127.0.0.1" || request.url.host == "localhost")) {
+                    val code = error?.errorCode ?: -1
+                    val desc = error?.description?.toString() ?: "ERR_CONNECTION_REFUSED"
+                    showStartupDiagnostics("页面连接本地后端失败 ($desc, code=$code)", NodeRuntimeBridge.recentLogs())
+                }
             }
         }
         view.addJavascriptInterface(JsBridge(), "Fy1SyncAndroid")
@@ -217,6 +269,13 @@ class MainActivity : AppCompatActivity() {
         fun showToast(message: String) {
             runOnUiThread {
                 Toast.makeText(this@MainActivity, message, Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        @JavascriptInterface
+        fun retryBackendStart() {
+            runOnUiThread {
+                launchBackendAndLoad()
             }
         }
     }

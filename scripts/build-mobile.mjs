@@ -26,8 +26,9 @@ export async function syncAndroidAssets() {
   await rm(backendDest, { recursive: true, force: true })
   await mkdir(clientDest, { recursive: true })
   await mkdir(backendDest, { recursive: true })
-  await cp(fileURLToPath(new URL('dist/client', rootUrl)), clientDest, { recursive: true })
-  await cp(fileURLToPath(new URL('dist/mobile-backend', rootUrl)), backendDest, { recursive: true })
+  const assetFilter = src => !src.endsWith('.map')
+  await cp(fileURLToPath(new URL('dist/client', rootUrl)), clientDest, { recursive: true, filter: assetFilter })
+  await cp(fileURLToPath(new URL('dist/mobile-backend', rootUrl)), backendDest, { recursive: true, filter: assetFilter })
   console.log('[build-mobile] Synced assets to android/app/src/main/assets/')
 }
 
