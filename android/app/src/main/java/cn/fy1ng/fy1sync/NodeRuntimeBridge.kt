@@ -76,10 +76,12 @@ object NodeRuntimeBridge {
         }
 
         val certPem = File(backendDir, "cert.pem")
-        val pb = ProcessBuilder(nodeBin.absolutePath, "--use-bundled-ca", serverScript.absolutePath)
+        val serverScriptPath = runCatching { serverScript.canonicalPath }.getOrDefault(serverScript.absolutePath)
+        val pb = ProcessBuilder(nodeBin.absolutePath, "--use-bundled-ca", serverScriptPath)
         pb.directory(backendDir)
         pb.redirectErrorStream(true)
         pb.environment().apply {
+            put("FY1SYNC_AUTOSTART", "1")
             put("FY1SYNC_MOBILE_HOST", "127.0.0.1")
             put("FY1SYNC_MOBILE_PORT", port.toString())
             put("FY1SYNC_DATA_DIR", dataDir.absolutePath)

@@ -7,7 +7,7 @@
  */
 
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
@@ -200,8 +200,11 @@ export interface MobileBackendOptions {
 export async function startMobileBackend(options: MobileBackendOptions = {}) {
   const host = options.host ?? process.env.FY1SYNC_MOBILE_HOST ?? '127.0.0.1'
   const port = options.port ?? Number(process.env.FY1SYNC_MOBILE_PORT ?? 19480)
-  const userDataDir = resolve(options.userDataDir ?? process.env.FY1SYNC_DATA_DIR ?? join(repoRoot, '.runtime-cache', 'mobile-data'))
-  const clientDir = resolve(options.clientDir ?? process.env.FY1SYNC_CLIENT_DIR ?? join(repoRoot, 'dist', 'client'))
+  const rawUserDataDir = resolve(options.userDataDir ?? process.env.FY1SYNC_DATA_DIR ?? join(repoRoot, '.runtime-cache', 'mobile-data'))
+  mkdirSync(rawUserDataDir, { recursive: true })
+  const userDataDir = safeRealpath(rawUserDataDir)
+  const rawClientDir = resolve(options.clientDir ?? process.env.FY1SYNC_CLIENT_DIR ?? join(repoRoot, 'dist', 'client'))
+  const clientDir = existsSync(rawClientDir) ? safeRealpath(rawClientDir) : rawClientDir
   const bundledLogoDir = options.bundledLogoDir ?? (existsSync(join(repoRoot, '.packaging', 'team-logos')) ? join(repoRoot, '.packaging', 'team-logos') : undefined)
   const nativeBridgeUrl = options.nativeBridgeUrl ?? process.env.FY1SYNC_NATIVE_BRIDGE_URL
   const networkRuntimePath = options.networkRuntimePath ?? (
@@ -209,8 +212,6 @@ export async function startMobileBackend(options: MobileBackendOptions = {}) {
       ? join(currentDir, 'network-runtime.cjs')
       : join(repoRoot, 'dist', 'electron', 'network-runtime.cjs')
   )
-
-  mkdirSync(userDataDir, { recursive: true })
   const config = resolveConfig(process.env, repoRoot)
   const proxy = { ...config.proxy, allowNonStandardPorts: false }
   const preferences = new NetworkPreferences(userDataDir)
@@ -603,7 +604,7 @@ export async function startMobileBackend(options: MobileBackendOptions = {}) {
         const args = body?.args
         let result: unknown
         if (method === 'getWindowState' || method === 'windowControl') {
-          result = { ok: true, value: { maximized: true, fullscreen: false, focused: true } }
+          result = { ok: false, code: 'not-supported', message: '移动端使用系统全屏窗口' }
         } else if (method === 'listBrowserImportProfiles') {
           result = { ok: true, value: { supported: false, profiles: [] } }
         } else if (method === 'previewBrowserLogins' || method === 'importBrowserLogins' || method === 'closeImportBrowser' || method === 'cancelBrowserImport') {
@@ -858,7 +859,17 @@ export async function startMobileBackend(options: MobileBackendOptions = {}) {
   return { server, url: listenUrl, port: actualPort, host, userDataDir, clientDir, dispose }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+function safeRealpath(target: string): string {
+  try { return realpathSync(target) } catch { return resolve(target) }
+}
+
+const isCliEntrypoint = process.env.FY1SYNC_AUTOSTART === '1' || (
+  typeof process.argv[1] === 'string'
+  && process.argv[1].length > 0
+  && safeRealpath(resolve(process.argv[1])) === safeRealpath(fileURLToPath(import.meta.url))
+)
+
+if (isCliEntrypoint) {
   void (async () => {
     const instance = await startMobileBackend()
     console.log(`[Fy1Sync Mobile Backend] listening at ${instance.url}`)
