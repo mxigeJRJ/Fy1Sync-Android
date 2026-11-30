@@ -42,14 +42,17 @@ export function useOverlayVisibility(
   keepVisible = false,
 ): {
   visible: boolean
+  show: () => void
+  hide: () => void
+  toggle: () => void
   pin: (pinned: boolean) => void
   handlers: {
-    onPointerEnter: () => void
-    onPointerMove: () => void
-    onPointerDown: () => void
+    onPointerEnter: (event?: React.PointerEvent<HTMLElement>) => void
+    onPointerMove: (event?: React.PointerEvent<HTMLElement>) => void
+    onPointerDown: (event?: React.PointerEvent<HTMLElement>) => void
     onWheel: () => void
     onKeyDown: () => void
-    onPointerLeave: () => void
+    onPointerLeave: (event?: React.PointerEvent<HTMLElement>) => void
   }
 } {
   // Starts shown, like every other player: a first paint with no controls leaves the user
@@ -67,17 +70,37 @@ export function useOverlayVisibility(
     }
   }, [])
 
-  const show = useCallback(() => {
+  const armHideTimer = useCallback(() => {
     clear()
-    setVisible(true)
-    if (pinned) return
+    if (pinned || keepVisible) return
     const arm = (): void => {
       timer.current = setTimeout(() => { if (pressed.current) arm(); else setVisible(false) }, idleMs)
     }
     arm()
-  }, [clear, idleMs, pinned])
+  }, [clear, idleMs, keepVisible, pinned])
 
-  const press = useCallback(() => {
+  const show = useCallback(() => {
+    setVisible(true)
+    armHideTimer()
+  }, [armHideTimer])
+
+  const hide = useCallback(() => {
+    clear()
+    pressed.current = false
+    setVisible(false)
+  }, [clear])
+
+  const toggle = useCallback(() => {
+    setVisible((current) => {
+      const next = !current
+      if (next) armHideTimer()
+      else clear()
+      return next
+    })
+  }, [armHideTimer, clear])
+
+  const press = useCallback((event?: React.PointerEvent<HTMLElement>) => {
+    if (event?.pointerType === 'touch') return
     pressed.current = true
     show()
     const release = (): void => {
@@ -89,6 +112,17 @@ export function useOverlayVisibility(
     window.addEventListener('pointerup', release, true)
     window.addEventListener('pointercancel', release, true)
   }, [show])
+
+  const onPointerActivity = useCallback((event?: React.PointerEvent<HTMLElement>) => {
+    if (event?.pointerType === 'touch') return
+    show()
+  }, [show])
+
+  const onPointerExit = useCallback((event?: React.PointerEvent<HTMLElement>) => {
+    if (event?.pointerType === 'touch') return
+    clear()
+    if (!pinned) setVisible(false)
+  }, [clear, pinned])
 
   // Arms the hide on mount, and again whenever `keepVisible` is released, so a bar held
   // open by a pause fades once playback resumes. Reuses `timer.current` rather than a
@@ -104,19 +138,19 @@ export function useOverlayVisibility(
 
   return {
     visible: visible || pinned || keepVisible,
+    show,
+    hide,
+    toggle,
     pin: setPinned,
     handlers: {
-      onPointerEnter: show,
-      onPointerMove: show,
+      onPointerEnter: onPointerActivity,
+      onPointerMove: onPointerActivity,
       // A click is activity too: pressing 回退画面 five times must not let the bar fade
       // mid-adjustment just because the pointer did not travel between presses.
       onPointerDown: press,
       onWheel: show,
       onKeyDown: show,
-      onPointerLeave: () => {
-        clear()
-        if (!pinned) setVisible(false)
-      },
+      onPointerLeave: onPointerExit,
     },
   }
 }

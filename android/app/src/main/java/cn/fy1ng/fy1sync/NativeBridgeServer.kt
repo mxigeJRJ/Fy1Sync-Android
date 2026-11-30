@@ -111,9 +111,18 @@ class NativeBridgeServer(
                     mgr.notify((System.currentTimeMillis() % 100000).toInt(), notif)
                 }
                 "/youtube/resolve" -> {
-                    // Fallback to yt-dlp when NewPipeExtractor dependency is not enabled.
-                    status = "501 Not Implemented"
-                    responseBody = """{"ok":false,"message":"NewPipeExtractor hook ready"}"""
+                    val targetUrl = bodyJson.optString("url")
+                    val adaptive = bodyJson.optBoolean("adaptive", false)
+                    val (code, body) = YouTubeNativeResolver.resolve(targetUrl, adaptive)
+                    status = when (code) {
+                        200 -> "200 OK"
+                        400 -> "400 Bad Request"
+                        403 -> "403 Forbidden"
+                        404 -> "404 Not Found"
+                        422 -> "422 Unprocessable Entity"
+                        else -> "502 Bad Gateway"
+                    }
+                    responseBody = body
                 }
             }
 

@@ -173,14 +173,14 @@ async function sendWebResponse(res: ServerResponse, webRes: Response, extraHeade
   nodeStream.pipe(res)
 }
 
-async function callNativeBridge(nativeUrl: string | undefined, endpoint: string, body: unknown): Promise<Response | null> {
+async function callNativeBridge(nativeUrl: string | undefined, endpoint: string, body: unknown, timeoutMs = 15_000): Promise<Response | null> {
   if (!nativeUrl) return null
   try {
     return await fetch(`${nativeUrl.replace(/\/+$/, '')}${endpoint}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(timeoutMs),
     })
   } catch {
     return null
@@ -402,8 +402,14 @@ export async function startMobileBackend(options: MobileBackendOptions = {}) {
     diagnostics,
     runYtDlp: async (url, adaptive, context, diagnostic) => {
       if (nativeBridgeUrl) {
-        const res = await callNativeBridge(nativeBridgeUrl, '/youtube/resolve', { url, adaptive })
-        if (res?.ok) return await res.json()
+        const res = await callNativeBridge(nativeBridgeUrl, '/youtube/resolve', { url, adaptive }, 35_000)
+        if (!res) throw new Error('YouTube native resolver unavailable')
+        const payload = await res.json().catch(() => null) as Record<string, unknown> | null
+        if (res.ok && payload && Array.isArray(payload.formats)) {
+          return payload
+        }
+        const msg = typeof payload?.message === 'string' && payload.message ? payload.message : `YouTube extractor error (${res.status})`
+        throw new Error(msg)
       }
       return ytdlp.resolve(url, adaptive, context, diagnostic)
     },

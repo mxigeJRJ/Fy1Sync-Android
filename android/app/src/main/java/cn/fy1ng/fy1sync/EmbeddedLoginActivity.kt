@@ -1,6 +1,7 @@
 package cn.fy1ng.fy1sync
 
 import android.annotation.SuppressLint
+import android.graphics.Color
 import android.os.Bundle
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
@@ -10,6 +11,8 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -40,20 +43,32 @@ class EmbeddedLoginActivity : AppCompatActivity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
+        AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
         super.onCreate(savedInstanceState)
+        window.statusBarColor = Color.parseColor("#14151a")
+        window.navigationBarColor = Color.parseColor("#0d0d0f")
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
         attemptId = intent.getStringExtra(EXTRA_ID) ?: ""
         platform = intent.getStringExtra(EXTRA_PLATFORM) ?: "douyu"
         backendPort = intent.getIntExtra(EXTRA_BACKEND_PORT, 19480)
 
         val targetUrl = loginUrlFor(platform)
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#0d0d0f"))
+        }
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(Color.parseColor("#14151a"))
             setPadding(24, 48, 24, 24)
         }
         val title = TextView(this).apply {
             text = "登录 ${platform.uppercase()}"
             textSize = 16f
+            setTextColor(Color.parseColor("#f3f0ea"))
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
         val doneBtn = Button(this).apply {

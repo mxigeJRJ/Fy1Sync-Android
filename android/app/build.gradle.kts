@@ -11,7 +11,7 @@ android {
         applicationId = "cn.fy1ng.fy1sync"
         minSdk = 26
         targetSdk = 35
-        versionCode = 612
+        versionCode = 613
         versionName = "0.6.1"
 
         ndk {
@@ -56,6 +56,6 @@ dependencies {
     implementation("androidx.activity:activity-ktx:1.9.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    // Optional pure-JVM YouTube stream extraction replacing desktop yt-dlp:
-    // implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.24.4")
+    // Pure-JVM YouTube stream extraction replacing desktop yt-dlp on Android.
+    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.1")
 }

@@ -127,9 +127,16 @@ function StudioView({ settingsAt, setSettingsAt }: {
   usePublishedHeight(dock, theater, '--bar-clearance')
   const dockRow = useRef<HTMLDivElement | null>(null)
   const dockFold = useDockFold(dockRow)
-  // The bars stay while the pointer rests on them, still or not.
+  // The bars stay while the mouse pointer rests on them; touch pointers must not stick hover state.
   const [onChrome, setOnChrome] = useState(false)
-  const chromeHover = { onPointerEnter: () => setOnChrome(true), onPointerLeave: () => setOnChrome(false) }
+  const chromeHover = {
+    onPointerEnter: (event: React.PointerEvent<HTMLElement>) => {
+      if (event.pointerType === 'mouse') setOnChrome(true)
+    },
+    onPointerLeave: (event: React.PointerEvent<HTMLElement>) => {
+      if (event.pointerType === 'mouse') setOnChrome(false)
+    },
+  }
   useEffect(() => {
     const node = theater.current
     if (!node) return
@@ -269,11 +276,19 @@ function StudioView({ settingsAt, setSettingsAt }: {
 
   const toggleChromeOnTap = useCallback(() => {
     if (stageLocked) {
-      chrome.handlers.onPointerDown()
+      chrome.show()
       return
     }
-    chrome.handlers.onPointerDown()
-  }, [chrome.handlers, stageLocked])
+    if (chrome.visible && !busyChrome && snapshot.playing) {
+      chrome.hide()
+    } else {
+      chrome.show()
+    }
+  }, [busyChrome, chrome, snapshot.playing, stageLocked])
+
+  const pokeChromeOnTouchControl = useCallback((event: React.PointerEvent<HTMLElement>) => {
+    if (event.pointerType === 'touch') chrome.show()
+  }, [chrome])
 
   useEffect(() => {
     if (!portraitWorkspace && splitCompare) setSplitCompare(false)
@@ -293,11 +308,12 @@ function StudioView({ settingsAt, setSettingsAt }: {
       <DanmakuActionsProvider onOpenRecords={openRecords}>
         <main className="theater" ref={theater} data-chrome={chrome.visible ? 'on' : 'off'} {...chrome.handlers}
           onPointerMove={(event) => {
+            if (event.pointerType === 'touch') return
             if (onChrome && !(event.target instanceof Element && event.target.closest('.topbar, .dock'))) setOnChrome(false)
-            chrome.handlers.onPointerMove()
+            chrome.handlers.onPointerMove(event)
           }}
           onKeyDown={(event) => { if (!isSilentAlignKey(event)) chrome.handlers.onKeyDown() }}>
-          <header className="topbar" ref={topbar} {...chromeHover}>
+          <header className="topbar" ref={topbar} {...chromeHover} onPointerDownCapture={pokeChromeOnTouchControl}>
             <div className="topbar-sources">
               <button type="button" className="icon-btn glass small" aria-label="收藏直播间" title="收藏直播间" onClick={() => setFavorites(true)}><Icon name="star" /></button>
               {SOURCE_ROLES.map((role) => (
@@ -372,11 +388,18 @@ function StudioView({ settingsAt, setSettingsAt }: {
                   </div>
                 )}
               </>
-              if (!viewport.isTouch || portraitWorkspace) return stageContent
+              if (!viewport.isTouch) return stageContent
               return (
                 <TouchStageGestures
                   locked={stageLocked}
-                  onToggleLock={() => setStageLocked(v => !v)}
+                  showLock={!portraitWorkspace}
+                  onToggleLock={() => {
+                    setStageLocked((prev) => {
+                      const next = !prev
+                      chrome.show()
+                      return next
+                    })
+                  }}
                   onToggleChrome={toggleChromeOnTap}
                   brightness={brightness}
                   onBrightnessChange={setBrightness}
@@ -390,7 +413,7 @@ function StudioView({ settingsAt, setSettingsAt }: {
           <Toasts />
           {fullscreen.error && <p className="toast is-error floating-error" role="alert"><ErrorText error={fullscreen.errorDetail ?? fullscreen.error} message={fullscreen.error} /></p>}
 
-          <footer className="dock" ref={dock} {...chromeHover}>
+          <footer className="dock" ref={dock} {...chromeHover} onPointerDownCapture={pokeChromeOnTouchControl}>
             <HuyaFallbackPrompt />
             <PlaybackRecoveryPrompt />
             <Timeline />

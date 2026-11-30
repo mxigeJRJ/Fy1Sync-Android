@@ -112,7 +112,7 @@
   height: 18px;
 }
 
-.studio .theater[data-chrome='off']:not(:has(.pop[data-open])) .touch-lock-btn:not(.is-locked) {
+.studio .theater[data-chrome='off']:not(:has(.pop[data-open])) .touch-lock-btn {
   opacity: 0;
   pointer-events: none;
 }
@@ -122,8 +122,10 @@
   pointer-events: none !important;
 }
 
-.studio[data-locked='true'] .touch-lock-btn.is-locked {
-  opacity: 0.72;
+.studio[data-locked='true'] .theater[data-chrome='on'] .touch-lock-btn.is-locked {
+  opacity: 0.92;
+  border-color: var(--lock);
+  color: var(--lock);
 }
 
 /* ---------- Phone Portrait & Tablet Portrait ---------- */

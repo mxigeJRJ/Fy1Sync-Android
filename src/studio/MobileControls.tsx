@@ -23,6 +23,7 @@ export type MobileTab = 'chat' | 'controls' | 'schedule' | 'rooms'
 
 export function TouchStageGestures({
   locked,
+  showLock = true,
   onToggleLock,
   onToggleChrome,
   brightness,
@@ -30,6 +31,7 @@ export function TouchStageGestures({
   children,
 }: {
   locked: boolean
+  showLock?: boolean
   onToggleLock: () => void
   onToggleChrome: () => void
   brightness: number
@@ -38,7 +40,7 @@ export function TouchStageGestures({
 }): React.ReactNode {
   const session = useSession()
   const snapshot = useSessionSnapshot()
-  const [hud, setHud] = useState<{ kind: 'brightness' | 'volume'; value: number } | null>(null)
+  const [hud, setHud] = useState<{ kind: 'brightness' | 'volume' | 'playback'; value?: number; text?: string } | null>(null)
   const hudTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const tapTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const lastTap = useRef(0)
@@ -58,8 +60,8 @@ export function TouchStageGestures({
     if (tapTimer.current !== null) clearTimeout(tapTimer.current)
   }, [])
 
-  const showHud = (kind: 'brightness' | 'volume', value: number) => {
-    setHud({ kind, value })
+  const showHud = (next: { kind: 'brightness' | 'volume' | 'playback'; value?: number; text?: string }) => {
+    setHud(next)
     if (hudTimer.current !== null) clearTimeout(hudTimer.current)
     hudTimer.current = setTimeout(() => setHud(null), 900)
   }
@@ -111,17 +113,18 @@ export function TouchStageGestures({
       const next = Math.max(0.25, Math.min(1, state.originValue + delta))
       onBrightnessChange(next)
       try { window.Fy1SyncAndroid?.setBrightness?.(next) } catch { /* ignore */ }
-      showHud('brightness', Math.round(next * 100))
+      showHud({ kind: 'brightness', value: Math.round(next * 100) })
     } else {
       const next = Math.max(0, Math.min(1, state.originValue + delta))
       const role = activeAudioRole()
       if (next <= 0.01) session.setMuted(role, true)
       else session.setVolume(role, Math.round(next * 100) / 100)
-      showHud('volume', Math.round(next * 100))
+      showHud({ kind: 'volume', value: Math.round(next * 100) })
     }
   }
 
   const onPointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.pointerType !== 'touch' && event.button !== 0) return
     const target = event.target as HTMLElement | null
     if (target?.closest('.pip, .camera-pip, .topbar, .dock, .drawer, .pop, button, input, dialog')) return
     const state = swipe.current
@@ -132,14 +135,16 @@ export function TouchStageGestures({
     }
     if (state?.moved) return
     const now = Date.now()
-    if (now - lastTap.current < 260) {
+    if (now - lastTap.current < 230) {
       lastTap.current = 0
       if (tapTimer.current !== null) {
         clearTimeout(tapTimer.current)
         tapTimer.current = null
       }
       if (snapshot.media[snapshot.mainRole].status !== 'empty') {
+        const willPlay = !snapshot.playing
         void session.togglePlaying()
+        showHud({ kind: 'playback', text: willPlay ? '继续播放' : '已暂停' })
       }
       return
     }
@@ -147,7 +152,7 @@ export function TouchStageGestures({
     tapTimer.current = setTimeout(() => {
       tapTimer.current = null
       onToggleChrome()
-    }, 260)
+    }, 230)
   }
 
   return (
@@ -168,19 +173,35 @@ export function TouchStageGestures({
       {children}
       {hud && (
         <div className="touch-hud" role="status" aria-live="polite">
-          <Icon name={hud.kind === 'brightness' ? 'sun' : hud.value === 0 ? 'mute' : 'volume'} />
-          <span>{hud.kind === 'brightness' ? '亮度' : '音量'} {hud.value}%</span>
+          <Icon
+            name={
+              hud.kind === 'brightness'
+                ? 'sun'
+                : hud.kind === 'playback'
+                  ? (hud.text === '已暂停' ? 'pause' : 'play')
+                  : ((hud.value ?? 0) === 0 ? 'mute' : 'volume')
+            }
+          />
+          <span>
+            {hud.kind === 'brightness'
+              ? `亮度 ${hud.value ?? 100}%`
+              : hud.kind === 'playback'
+                ? hud.text
+                : `音量 ${hud.value ?? 0}%`}
+          </span>
         </div>
       )}
-      <button
-        type="button"
-        className={`touch-lock-btn ${locked ? 'is-locked' : ''}`}
-        onClick={(e) => { e.stopPropagation(); onToggleLock() }}
-        aria-label={locked ? '解锁屏幕' : '锁定屏幕防误触'}
-        title={locked ? '解锁屏幕' : '锁屏'}
-      >
-        <Icon name={locked ? 'lock' : 'unlock'} />
-      </button>
+      {showLock && (
+        <button
+          type="button"
+          className={`touch-lock-btn ${locked ? 'is-locked' : ''}`}
+          onClick={(e) => { e.stopPropagation(); onToggleLock() }}
+          aria-label={locked ? '解锁屏幕' : '锁定屏幕防误触'}
+          title={locked ? '解锁屏幕' : '锁屏'}
+        >
+          <Icon name={locked ? 'lock' : 'unlock'} />
+        </button>
+      )}
     </div>
   )
 }
