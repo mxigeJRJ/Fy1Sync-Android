@@ -47,8 +47,13 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        window.statusBarColor = Color.TRANSPARENT
-        window.navigationBarColor = Color.BLACK
+        window.statusBarColor = Color.parseColor("#0d0d0f")
+        window.navigationBarColor = Color.parseColor("#0d0d0f")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         val container = FrameLayout(this).apply {
@@ -86,6 +91,7 @@ class MainActivity : AppCompatActivity() {
 
         configureWebView(webView)
         registerBackHandler()
+        applySystemBars(false)
 
         nativePort = startNativeBridge()
         runCatching { startForegroundMediaService() }
@@ -238,6 +244,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun applySystemBars(fullscreen: Boolean) {
         val controller = WindowInsetsControllerCompat(window, webView)
+        controller.isAppearanceLightStatusBars = false
+        controller.isAppearanceLightNavigationBars = false
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         if (fullscreen) {
             controller.hide(WindowInsetsCompat.Type.systemBars())
